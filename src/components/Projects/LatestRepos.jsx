@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { ThemeContext } from "../DarkMode/ThemeProvider";
 import { Text } from "../Multilanguage/Text";
+import { fetchReadmeImage } from "./readmeImage";
 
-const CACHE_KEY = "latestReposCache";
+const CACHE_KEY = "latestReposCacheV2";
 const CACHE_DURATION_MS = 1000 * 60 * 30; // 30 minutes
 let inMemoryCache = { timestamp: 0, data: null };
 const BORDER_ANIMATION_STYLES = `
@@ -68,15 +69,24 @@ const LatestRepos = () => {
   const [loading, setLoading] = useState(true);
   const isDark = theme === "dark";
 
-  const apiKey = import.meta.env.VITE_SCREENSHOT_API_KEY;
-  const getScreenshotUrl = (repo) => {
-    if (!repo.homepage) {
-      return coverUrl(repo);
-    }
-    return `https://api.microlink.io/?url=${encodeURIComponent(repo.homepage)}&screenshot=true&meta=false&embed=screenshot.url&waitForTimeout=2000`;
+  const microlinkUrl = (targetUrl) => `https://api.microlink.io/?url=${encodeURIComponent(targetUrl)}&screenshot=true&meta=false&embed=screenshot.url&waitForTimeout=2000`;
+  const coverUrl = (repo) => {
+    const owner = repo.owner?.login || "serverket";
+    const branch = repo.default_branch || "master";
+    return `https://raw.githubusercontent.com/${owner}/${repo.name}/${branch}/public/cover.png`;
   };
-  const coverUrl = (repo) => `https://raw.githubusercontent.com/serverket/${repo.name}/master/public/cover.png`;
   const defaultUrl = "/z-cover.png";
+  const screenshotProxyUrl = (targetUrl) => `/api/screenshot?url=${encodeURIComponent(targetUrl)}`;
+  const imageFallbackChain = (repo) => {
+    const chain = [];
+
+    if (repo.homepage) {
+      chain.push(microlinkUrl(repo.homepage), screenshotProxyUrl(repo.homepage));
+    }
+
+    chain.push(coverUrl(repo), repo.readmeImage, defaultUrl);
+    return [...new Set(chain.filter(Boolean))];
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -105,18 +115,28 @@ const LatestRepos = () => {
 
           const enriched = await Promise.all(
             data.map(async (repo) => {
-              try {
-                const languagesResponse = await fetch(repo.languages_url);
-                const languagesData = await languagesResponse.json();
-                const languages = Object.keys(languagesData || {});
-                return { ...repo, languages };
-              } catch (error) {
-                console.warn("Failed to fetch languages", error);
-                return {
-                  ...repo,
-                  languages: repo.language ? [repo.language] : [],
-                };
-              }
+              const languagesPromise = (async () => {
+                try {
+                  const languagesResponse = await fetch(repo.languages_url);
+                  const languagesData = await languagesResponse.json();
+                  return Object.keys(languagesData || {});
+                } catch (error) {
+                  console.warn("Failed to fetch languages", error);
+                  return repo.language ? [repo.language] : [];
+                }
+              })();
+
+              const readmeImagePromise = fetchReadmeImage(repo).catch((error) => {
+                console.warn("Failed to fetch README image", error);
+                return null;
+              });
+
+              const [languages, readmeImage] = await Promise.all([
+                languagesPromise,
+                readmeImagePromise,
+              ]);
+
+              return { ...repo, languages, readmeImage };
             })
           );
 
@@ -186,6 +206,7 @@ const LatestRepos = () => {
         <div className="grid gap-8 md:grid-cols-2 xl:grid-cols-3">
           {repos.map((repo) => {
             const hasHomepage = Boolean(repo.homepage);
+            const fallbackChain = imageFallbackChain(repo);
 
             return (
               <div key={repo.id} className="w-full">
@@ -201,23 +222,17 @@ const LatestRepos = () => {
                   <div className={`flex h-full flex-col overflow-hidden rounded-[26px] border ${isDark ? "border-gray-800/70 bg-gray-950" : "bg-white border-gray-300"} shadow-[0_20px_60px_rgba(2,6,23,0.45)]`}>
                     <div className="rounded-t-[26px] overflow-hidden">
                       <img
-                        src={getScreenshotUrl(repo)}
+                        src={fallbackChain[0]}
                         alt={repo.name}
                         className="object-cover object-top w-full h-48 sm:h-52 lg:h-56"
                         loading="lazy"
+                        data-fallback-index="0"
                         onError={(e) => {
-                          const currentSrc = e.target.src;
-                          if (currentSrc.includes("api.microlink.io")) {
-                            if (repo.homepage) {
-                              e.target.src = `https://api.screenshotmachine.com/?key=${apiKey}&url=${encodeURIComponent(repo.homepage)}&dimension=640x480&delay=3000&quality=100`;
-                            } else {
-                              e.target.src = coverUrl(repo);
-                            }
-                          } else if (currentSrc.includes("api.screenshotmachine.com")) {
-                            e.target.src = coverUrl(repo);
-                          } else if (currentSrc.includes("raw.githubusercontent.com")) {
-                            e.target.src = defaultUrl;
-                          }
+                          const currentIndex = Number(e.target.dataset.fallbackIndex || 0);
+                          const nextSrc = fallbackChain[currentIndex + 1];
+                          if (!nextSrc) return;
+                          e.target.dataset.fallbackIndex = String(currentIndex + 1);
+                          e.target.src = nextSrc;
                         }}
                       />
                     </div>
@@ -239,7 +254,7 @@ const LatestRepos = () => {
                         </div>
                         <h3 className={`mt-3 text-xl font-semibold tracking-tight ${isDark ? "text-white" : "text-black"}`}>
                           <a
-                            href={repo.homepage}
+                            href={repo.homepage || repo.html_url}
                             target="_blank"
                             rel="noopener noreferrer"
                             className={`flex items-center gap-1.5 ${isDark ? "text-white" : "text-black"}`}

@@ -6,7 +6,7 @@
 </div>
 
 ## :gear: Install & Run
-You'll need at least `node 16` and `bun` to compile everything up:
+You'll need at least `node 24` and `bun` to compile everything up:
 
 ```
 bun install

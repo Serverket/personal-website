@@ -36,14 +36,16 @@ const DefaultProject = (props) => {
   const [loading, setLoading] = useState(true);
 
 
+  const screenshotProxyUrl = (targetUrl) => `/api/screenshot?url=${encodeURIComponent(targetUrl)}`;
+
   const handleImageError = (setSrc, currentSrc, repoName) => {
     if (currentSrc.includes("api.microlink.io")) {
       if (liveVersionLink) {
-        setSrc(`https://api.screenshotmachine.com/?key=${import.meta.env.VITE_SCREENSHOT_API_KEY}&url=${encodeURIComponent(liveVersionLink)}&dimension=640x480&delay=3000&quality=100`);
+        setSrc(screenshotProxyUrl(liveVersionLink));
       } else {
         setSrc(`https://raw.githubusercontent.com/serverket/${repoName || "unknown"}/master/public/cover.png`);
       }
-    } else if (currentSrc.includes("api.screenshotmachine.com")) {
+    } else if (currentSrc.includes("/api/screenshot")) {
       setSrc(`https://raw.githubusercontent.com/serverket/${repoName || "unknown"}/master/public/cover.png`);
     } else if (currentSrc.includes("raw.githubusercontent.com")) {
       setSrc("/z-cover.png");
